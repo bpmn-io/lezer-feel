@@ -481,10 +481,6 @@ const dateTimeLiterals = {
 const dateTimeIdentifiers = Object.keys(dateTimeLiterals);
 
 /**
- * @typedef { WeakMap<VariableContext, ContextCache> } CacheMap
- */
-
-/**
  * Maximum number of keys layered on top of a flat context cache,
  * before the layers get flattened into a new flat cache.
  */
@@ -531,16 +527,27 @@ class ContextCache {
     // contents of a flat cache, unused in a layer
 
     /**
+     * Normalized keys.
+     *
      * @type { Set<string> }
      */
     this.__keys = /** @type { any } */ (parent ? null : new Set());
 
     /**
-     * @type { Set<string> }
+     * Normalized keys, sorted on demand.
+     *
+     * @type { string[] }
      */
-    this.__prefixes = /** @type { any } */ (parent ? null : new Set());
+    this.__sortedKeys = /** @type { any } */ (parent ? null : []);
 
     /**
+     * @type { boolean }
+     */
+    this.__sorted = true;
+
+    /**
+     * Normalized key to original key.
+     *
      * @type { Map<string, string> }
      */
     this.__originalMap = /** @type { any } */ (parent ? null : new Map());
@@ -567,21 +574,39 @@ class ContextCache {
   /**
    * @param { string } name normalized name
    *
-   * @return { boolean } whether a key starts with the given name
+   * @return { boolean } whether a key starts with the given (non-empty) name
    */
   hasPrefix(name) {
+
+    if (!name.length) {
+      return false;
+    }
 
     let cache = /** @type { ContextCache } */ (this);
 
     for (; cache.parent; cache = cache.parent) {
-
-      // equivalent to a lookup in the prefixes of the key
-      if (name.length && cache.normalizedKey.startsWith(name)) {
+      if (cache.normalizedKey.startsWith(name)) {
         return true;
       }
     }
 
-    return cache.__prefixes.has(name);
+    // keys starting with <name> directly follow <name> in sort order
+    const keys = cache.__getSortedKeys();
+
+    let low = 0;
+    let high = keys.length;
+
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+
+      if (keys[mid] < name) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+
+    return low < keys.length && keys[low].startsWith(name);
   }
 
   /**
@@ -622,21 +647,30 @@ class ContextCache {
    * @return { Set<string> } normalized keys
    */
   get keys() {
-    return this.parent ? this.__flatten().__keys : this.__keys;
+    return this.__flatten().__keys;
   }
 
   /**
    * @return { Set<string> } all prefixes of all normalized keys
    */
   get prefixes() {
-    return this.parent ? this.__flatten().__prefixes : this.__prefixes;
+
+    const prefixes = new Set();
+
+    for (const key of this.keys) {
+      for (let i = 1; i <= key.length; i++) {
+        prefixes.add(key.substring(0, i));
+      }
+    }
+
+    return prefixes;
   }
 
   /**
    * @return { Map<string, string> } normalized key to original key
    */
   get originalMap() {
-    return this.parent ? this.__flatten().__originalMap : this.__originalMap;
+    return this.__flatten().__originalMap;
   }
 
   /**
@@ -649,15 +683,30 @@ class ContextCache {
    */
   __addKey(key, normalizedKey = normalizeContextKey(key)) {
 
-    this.__keys.add(normalizedKey);
-
-    for (let i = 1; i <= normalizedKey.length; i++) {
-      this.__prefixes.add(normalizedKey.substring(0, i));
+    if (!this.__keys.has(normalizedKey)) {
+      this.__keys.add(normalizedKey);
+      this.__sortedKeys.push(normalizedKey);
+      this.__sorted = false;
     }
 
     this.__originalMap.set(normalizedKey, key);
 
     return this;
+  }
+
+  /**
+   * @return { string[] }
+   */
+  __getSortedKeys() {
+
+    if (!this.__sorted) {
+
+      // sort by UTF-16 code units, as `<` compares
+      this.__sortedKeys.sort();
+      this.__sorted = true;
+    }
+
+    return this.__sortedKeys;
   }
 
   /**
@@ -676,7 +725,8 @@ class ContextCache {
     const flat = new ContextCache();
 
     flat.__keys = new Set(cache.__keys);
-    flat.__prefixes = new Set(cache.__prefixes);
+    flat.__sortedKeys = cache.__sortedKeys.slice();
+    flat.__sorted = cache.__sorted;
     flat.__originalMap = new Map(cache.__originalMap);
 
     for (let i = layers.length - 1; i >= 0; i--) {
@@ -702,6 +752,163 @@ class ContextCache {
     }
 
     return cache;
+  }
+}
+
+/**
+ * A context with variables defined on top of it.
+ *
+ * Applying a definition via `VariableContext#set` usually copies the
+ * whole context. We defer that until the full context is needed,
+ * cf. `LazyContext#materialize`, and look up variables in pending
+ * definitions first.
+ *
+ * Lookups assume that setting a key on a context does not change the
+ * values of other keys.
+ */
+class LazyContext {
+
+  /**
+   * @param { {
+   *   context?: VariableContext,
+   *   parent?: LazyContext,
+   *   name?: string,
+   *   value?: any
+   * } } options
+   */
+  constructor({ context, parent, name, value }) {
+
+    /**
+     * The context, once known.
+     *
+     * @type { VariableContext | undefined }
+     */
+    this.context = context;
+
+    /**
+     * Context to apply the definition to.
+     *
+     * @type { LazyContext | undefined }
+     */
+    this.parent = parent;
+
+    /**
+     * @type { string | undefined }
+     */
+    this.name = name;
+
+    this.value = value;
+
+    /**
+     * @type { ContextCache | undefined }
+     */
+    this.cache = undefined;
+  }
+
+  /**
+   * @param { string } name
+   * @param { any } value
+   *
+   * @return { LazyContext } context with the given variable defined
+   */
+  define(name, value) {
+    return new LazyContext({
+      parent: this,
+      name,
+      value
+    });
+  }
+
+  /**
+   * Return the value for the given key, as the full context would.
+   *
+   * @param { string } key
+   *
+   * @return { any }
+   */
+  get(key) {
+
+    for (let state = /** @type { LazyContext } */ (this);; state = /** @type { LazyContext } */ (state.parent)) {
+
+      if (state.context) {
+        return state.context.get(key);
+      }
+
+      if (state.name === key) {
+        return state.materialize().get(key);
+      }
+    }
+  }
+
+  /**
+   * Return the context with all definitions applied.
+   *
+   * @return { VariableContext }
+   */
+  materialize() {
+
+    if (this.context) {
+      return this.context;
+    }
+
+    const pending = [];
+
+    let state = /** @type { LazyContext } */ (this);
+
+    for (; !state.context; state = /** @type { LazyContext } */ (state.parent)) {
+      pending.push(state);
+    }
+
+    let context = state.context;
+
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const { name, value } = pending[i];
+
+      context = pending[i].context = context.set(/** @type { string } */ (name), value);
+    }
+
+    return context;
+  }
+
+  /**
+   * Return the cache for the keys of the context.
+   *
+   * The cache of a definition is derived from the cache of its parent.
+   *
+   * @return { ContextCache }
+   */
+  getCache() {
+
+    if (this.cache) {
+      return this.cache;
+    }
+
+    const pending = [];
+
+    let state = /** @type { LazyContext } */ (this);
+
+    for (; !state.cache && state.parent; state = state.parent) {
+      pending.push(state);
+    }
+
+    let cache = state.cache || (
+      state.cache = ContextCache.of(/** @type { VariableContext } */ (state.context))
+    );
+
+    for (let i = pending.length - 1; i >= 0; i--) {
+      cache = pending[i].cache = cache.add(/** @type { string } */ (pending[i].name));
+    }
+
+    return cache;
+  }
+
+  /**
+   * @param { VariableContext } context
+   *
+   * @return { LazyContext }
+   */
+  static of(context) {
+    return new LazyContext({ context });
   }
 }
 
@@ -893,10 +1100,10 @@ class Variables {
    *   tokens?: string[],
    *   children?: Variables[],
    *   parent: Variables | null
-   *   context: VariableContext,
+   *   context?: VariableContext,
    *   value?: any,
    *   raw?: any,
-   *   __cache?: CacheMap
+   *   __state?: LazyContext
    * } } options
    */
   constructor({
@@ -907,16 +1114,33 @@ class Variables {
     context,
     value,
     raw,
-    __cache
+    __state
   }) {
     this.name = name;
     this.tokens = tokens;
     this.children = children;
     this.parent = parent;
-    this.context = context;
+
+    /**
+     * @type { LazyContext }
+     */
+    this.__state = context ? LazyContext.of(context) : /** @type { LazyContext } */ (__state);
+
     this.value = value;
     this.raw = raw;
-    this.__cache = __cache;
+  }
+
+  /**
+   * The context of this scope, with all definitions applied.
+   *
+   * @type { VariableContext }
+   */
+  get context() {
+    return this.__state.materialize();
+  }
+
+  set context(context) {
+    this.__state = LazyContext.of(context);
   }
 
   /**
@@ -930,22 +1154,6 @@ class Variables {
       current = current.parent;
     }
     return current;
-  }
-
-  /**
-   * Get the root Variables instance by traversing up the parent chain.
-   *
-   * @returns {CacheMap}
-   */
-  get cache() {
-
-    const root = this.root;
-
-    if (!root.__cache) {
-      root.__cache = new WeakMap();
-    }
-
-    return root.__cache;
   }
 
   enterScope(name) {
@@ -1017,7 +1225,7 @@ class Variables {
    * @returns {ContextCache}
    */
   contextCache() {
-    return getContextCache(this.cache, this.context);
+    return this.__state.getCache();
   }
 
   get path() {
@@ -1039,7 +1247,7 @@ class Variables {
       return undefined;
     }
 
-    const val = this.context.get(contextKey);
+    const val = this.__state.get(contextKey);
 
     if (val instanceof ValueProducer) {
       return val.get(this);
@@ -1128,18 +1336,8 @@ class Variables {
 
     LOG_VARS && console.log('[%s] define <%s=%s>', this.path, name, value);
 
-    const cacheMap = this.cache;
-
-    const oldContext = this.context;
-    const newContext = oldContext.set(name, value);
-
-    // derive cache, sharing the cache of the old context
-    const newCache = getContextCache(cacheMap, oldContext).add(name);
-
-    cacheMap.set(newContext, newCache);
-
     return this.assign({
-      context: newContext
+      __state: this.__state.define(name, value)
     });
   }
 
@@ -1151,7 +1349,13 @@ class Variables {
   assign(options = {}) {
 
     return Variables.of({
-      ...this,
+      name: this.name,
+      tokens: this.tokens,
+      children: this.children,
+      parent: this.parent,
+      value: this.value,
+      raw: this.raw,
+      __state: this.__state,
       ...options
     });
   }
@@ -1164,8 +1368,8 @@ class Variables {
   of(options = {}) {
 
     const defaultOptions = {
-      context: this.context,
-      parent: this.parent
+      parent: this.parent,
+      __state: this.__state
     };
 
     return Variables.of({
@@ -1180,10 +1384,10 @@ class Variables {
    *   tokens?: string[],
    *   children?: Variables[],
    *   parent?: Variables | null
-   *   context: VariableContext,
+   *   context?: VariableContext,
    *   value?: any,
    *   raw?: any,
-   *   __cache?: CacheMap
+   *   __state?: LazyContext
    * } } options
    *
    * @return {Variables}
@@ -1198,10 +1402,10 @@ class Variables {
       context,
       value,
       raw,
-      __cache
+      __state
     } = options;
 
-    if (!context) {
+    if (!context && !__state) {
       throw new Error('must provide <context>');
     }
 
@@ -1215,31 +1419,10 @@ class Variables {
       parent,
       value,
       raw,
-      __cache
+      __state
     });
   }
 
-}
-
-/**
- * Get the cache for the given context, compute it if needed.
- *
- * @param { CacheMap } cacheMap
- * @param { VariableContext } context
- *
- * @return { ContextCache }
- */
-function getContextCache(cacheMap, context) {
-
-  let cache = cacheMap.get(context);
-
-  if (!cache) {
-    cache = ContextCache.of(context);
-
-    cacheMap.set(context, cache);
-  }
-
-  return cache;
 }
 
 /**
@@ -1365,8 +1548,7 @@ export function trackVariables(context = {}, Context = VariableContext) {
       if (prefixedStart) {
 
         const {
-          children: currentChildren,
-          context: currentContext,
+          children: currentChildren
         } = variables;
 
         const children = currentChildren.slice(0, -1);
@@ -1380,7 +1562,7 @@ export function trackVariables(context = {}, Context = VariableContext) {
 
         if (term === filterExpressionStart) {
           newContext = Context.of(
-            currentContext,
+            variables.context,
             lastChild?.computedValue()
           ).set('item', lastChild?.computedValue());
         }
@@ -1389,7 +1571,7 @@ export function trackVariables(context = {}, Context = VariableContext) {
           .assign({ children })
           .enterScope(prefixedStart)
           .pushChild(lastChild)
-          .assign({ context: newContext || currentContext });
+          .assign(newContext ? { context: newContext } : {});
       }
 
       // @ts-expect-error internal method
