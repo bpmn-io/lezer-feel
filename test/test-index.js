@@ -121,11 +121,11 @@ describe('@bpmn-io/lezer-feel', function() {
     const configuredParser = parser.configure({
       contextTracker: new ContextTracker({
 
-        // @ts-ignore
+        // @ts-expect-error internal API
         start: tracker.start,
         reduce(...args) {
 
-          // @ts-ignore
+          // @ts-expect-error internal API
           const variables = tracker.reduce(...args);
 
           trackedVariables.push(variables);

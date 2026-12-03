@@ -487,20 +487,108 @@ const dateTimeIdentifiers = Object.keys(dateTimeLiterals);
 const MAX_CACHE_LAYERS = 32;
 
 /**
+ * Normalized keys of a context, mapped to their original keys.
+ */
+class ContextKeys {
+
+  constructor() {
+
+    /**
+     * Normalized keys.
+     *
+     * @type { Set<string> }
+     */
+    this.keys = new Set();
+
+    /**
+     * Normalized keys, sorted on demand.
+     *
+     * @type { string[] }
+     */
+    this.sortedKeys = [];
+
+    /**
+     * @type { boolean }
+     */
+    this.sorted = true;
+
+    /**
+     * Normalized key to original key.
+     *
+     * @type { Map<string, string> }
+     */
+    this.originalMap = new Map();
+  }
+
+  /**
+   * Add a key, in place.
+   *
+   * @param { string } key
+   * @param { string } normalizedKey
+   */
+  add(key, normalizedKey) {
+
+    if (!this.keys.has(normalizedKey)) {
+      this.keys.add(normalizedKey);
+      this.sortedKeys.push(normalizedKey);
+      this.sorted = false;
+    }
+
+    this.originalMap.set(normalizedKey, key);
+  }
+
+  /**
+   * @return { string[] }
+   */
+  getSortedKeys() {
+
+    if (!this.sorted) {
+
+      // sort by UTF-16 code units, as `<` compares
+      this.sortedKeys.sort();
+      this.sorted = true;
+    }
+
+    return this.sortedKeys;
+  }
+
+  /**
+   * @return { ContextKeys }
+   */
+  copy() {
+
+    const copy = new ContextKeys();
+
+    copy.keys = new Set(this.keys);
+    copy.sortedKeys = this.sortedKeys.slice();
+    copy.sorted = this.sorted;
+    copy.originalMap = new Map(this.originalMap);
+
+    return copy;
+  }
+}
+
+/**
  * Fast lookup of the (normalized) keys of a context: Is a name a key,
  * is it the prefix of a key, and which original key does it map to?
  *
- * A cache is either flat or adds a single key on top of a parent cache.
+ * A cache holds the keys of a context, plus one key per layer on top.
  * Adding a key (cf. `Variables#define`) adds a layer, without copying
- * the parent. Too deep layers get flattened into a new flat cache.
+ * the keys below. Too deep layers get flattened into a new cache.
  */
 class ContextCache {
 
   /**
-   * @param { ContextCache | null } [parent]
-   * @param { string } [key]
+   * @param { ContextKeys } base keys below all layers, never modified
+   * @param { ContextCache | null } [parent] layer below, if any
+   * @param { string } [key] key added by this layer
    */
-  constructor(parent = null, key = '') {
+  constructor(base, parent = null, key = '') {
+
+    /**
+     * @type { ContextKeys }
+     */
+    this.__base = base;
 
     /**
      * @type { ContextCache | null }
@@ -508,8 +596,6 @@ class ContextCache {
     this.parent = parent;
 
     /**
-     * Key added by this layer.
-     *
      * @type { string }
      */
     this.key = key;
@@ -523,34 +609,6 @@ class ContextCache {
      * @type { number }
      */
     this.depth = parent ? parent.depth + 1 : 0;
-
-    // contents of a flat cache, unused in a layer
-
-    /**
-     * Normalized keys.
-     *
-     * @type { Set<string> }
-     */
-    this.__keys = /** @type { any } */ (parent ? null : new Set());
-
-    /**
-     * Normalized keys, sorted on demand.
-     *
-     * @type { string[] }
-     */
-    this.__sortedKeys = /** @type { any } */ (parent ? null : []);
-
-    /**
-     * @type { boolean }
-     */
-    this.__sorted = true;
-
-    /**
-     * Normalized key to original key.
-     *
-     * @type { Map<string, string> }
-     */
-    this.__originalMap = /** @type { any } */ (parent ? null : new Map());
   }
 
   /**
@@ -560,15 +618,18 @@ class ContextCache {
    */
   hasKey(name) {
 
-    let cache = /** @type { ContextCache } */ (this);
+    /**
+     * @type { ContextCache }
+     */
+    let layer = this;
 
-    for (; cache.parent; cache = cache.parent) {
-      if (cache.normalizedKey === name) {
+    for (; layer.parent; layer = layer.parent) {
+      if (layer.normalizedKey === name) {
         return true;
       }
     }
 
-    return cache.__keys.has(name);
+    return this.__base.keys.has(name);
   }
 
   /**
@@ -582,16 +643,19 @@ class ContextCache {
       return false;
     }
 
-    let cache = /** @type { ContextCache } */ (this);
+    /**
+     * @type { ContextCache }
+     */
+    let layer = this;
 
-    for (; cache.parent; cache = cache.parent) {
-      if (cache.normalizedKey.startsWith(name)) {
+    for (; layer.parent; layer = layer.parent) {
+      if (layer.normalizedKey.startsWith(name)) {
         return true;
       }
     }
 
     // keys starting with <name> directly follow <name> in sort order
-    const keys = cache.__getSortedKeys();
+    const keys = this.__base.getSortedKeys();
 
     let low = 0;
     let high = keys.length;
@@ -616,15 +680,18 @@ class ContextCache {
    */
   getOriginalKey(name) {
 
-    let cache = /** @type { ContextCache } */ (this);
+    /**
+     * @type { ContextCache }
+     */
+    let layer = this;
 
-    for (; cache.parent; cache = cache.parent) {
-      if (cache.normalizedKey === name) {
-        return cache.key;
+    for (; layer.parent; layer = layer.parent) {
+      if (layer.normalizedKey === name) {
+        return layer.key;
       }
     }
 
-    return cache.__originalMap.get(name);
+    return this.__base.originalMap.get(name);
   }
 
   /**
@@ -637,17 +704,21 @@ class ContextCache {
   add(key) {
 
     if (this.depth < MAX_CACHE_LAYERS) {
-      return new ContextCache(this, key);
+      return new ContextCache(this.__base, this, key);
     }
 
-    return this.__flatten().__addKey(key);
+    const keys = this.__flattenKeys();
+
+    keys.add(key, normalizeContextKey(key));
+
+    return new ContextCache(keys);
   }
 
   /**
    * @return { Set<string> } normalized keys
    */
   get keys() {
-    return this.__flatten().__keys;
+    return this.__flattenKeys().keys;
   }
 
   /**
@@ -670,70 +741,32 @@ class ContextCache {
    * @return { Map<string, string> } normalized key to original key
    */
   get originalMap() {
-    return this.__flatten().__originalMap;
+    return this.__flattenKeys().originalMap;
   }
 
   /**
-   * Add a key to a flat cache, in place.
-   *
-   * @param { string } key
-   * @param { string } [normalizedKey]
-   *
-   * @return { ContextCache }
+   * @return { ContextKeys } a copy of the base keys with all layers added
    */
-  __addKey(key, normalizedKey = normalizeContextKey(key)) {
-
-    if (!this.__keys.has(normalizedKey)) {
-      this.__keys.add(normalizedKey);
-      this.__sortedKeys.push(normalizedKey);
-      this.__sorted = false;
-    }
-
-    this.__originalMap.set(normalizedKey, key);
-
-    return this;
-  }
-
-  /**
-   * @return { string[] }
-   */
-  __getSortedKeys() {
-
-    if (!this.__sorted) {
-
-      // sort by UTF-16 code units, as `<` compares
-      this.__sortedKeys.sort();
-      this.__sorted = true;
-    }
-
-    return this.__sortedKeys;
-  }
-
-  /**
-   * @return { ContextCache } a new flat cache with the same contents
-   */
-  __flatten() {
+  __flattenKeys() {
 
     const layers = [];
 
-    let cache = /** @type { ContextCache } */ (this);
+    /**
+     * @type { ContextCache }
+     */
+    let layer = this;
 
-    for (; cache.parent; cache = cache.parent) {
-      layers.push(cache);
+    for (; layer.parent; layer = layer.parent) {
+      layers.push(layer);
     }
 
-    const flat = new ContextCache();
-
-    flat.__keys = new Set(cache.__keys);
-    flat.__sortedKeys = cache.__sortedKeys.slice();
-    flat.__sorted = cache.__sorted;
-    flat.__originalMap = new Map(cache.__originalMap);
+    const keys = this.__base.copy();
 
     for (let i = layers.length - 1; i >= 0; i--) {
-      flat.__addKey(layers[i].key, layers[i].normalizedKey);
+      keys.add(layers[i].key, layers[i].normalizedKey);
     }
 
-    return flat;
+    return keys;
   }
 
   /**
@@ -745,59 +778,36 @@ class ContextCache {
    */
   static of(context) {
 
-    const cache = new ContextCache();
+    const keys = new ContextKeys();
 
     for (const key of context.getKeys()) {
-      cache.__addKey(key);
+      keys.add(key, normalizeContextKey(key));
     }
 
-    return cache;
+    return new ContextCache(keys);
   }
 }
 
 /**
- * A context with variables defined on top of it.
+ * A context with variables defined on top of it, applied on demand.
  *
- * Applying a definition via `VariableContext#set` usually copies the
- * whole context. We defer that until the full context is needed,
- * cf. `LazyContext#materialize`, and look up variables in pending
- * definitions first.
- *
- * Lookups assume that setting a key on a context does not change the
- * values of other keys.
+ * @typedef { ContextState | Definition } LazyContext
  */
-class LazyContext {
+
+/**
+ * A context, with the cache for its keys computed on demand.
+ */
+class ContextState {
 
   /**
-   * @param { {
-   *   context?: VariableContext,
-   *   parent?: LazyContext,
-   *   name?: string,
-   *   value?: any
-   * } } options
+   * @param { VariableContext } context
    */
-  constructor({ context, parent, name, value }) {
+  constructor(context) {
 
     /**
-     * The context, once known.
-     *
-     * @type { VariableContext | undefined }
+     * @type { VariableContext }
      */
     this.context = context;
-
-    /**
-     * Context to apply the definition to.
-     *
-     * @type { LazyContext | undefined }
-     */
-    this.parent = parent;
-
-    /**
-     * @type { string | undefined }
-     */
-    this.name = name;
-
-    this.value = value;
 
     /**
      * @type { ContextCache | undefined }
@@ -809,14 +819,94 @@ class LazyContext {
    * @param { string } name
    * @param { any } value
    *
-   * @return { LazyContext } context with the given variable defined
+   * @return { Definition } context with the given variable defined
    */
   define(name, value) {
-    return new LazyContext({
-      parent: this,
-      name,
-      value
-    });
+    return new Definition(this, name, value);
+  }
+
+  /**
+   * @param { string } key
+   *
+   * @return { any }
+   */
+  get(key) {
+    return this.context.get(key);
+  }
+
+  /**
+   * @return { VariableContext }
+   */
+  materialize() {
+    return this.context;
+  }
+
+  /**
+   * @return { ContextCache }
+   */
+  getCache() {
+
+    if (!this.cache) {
+      this.cache = ContextCache.of(this.context);
+    }
+
+    return this.cache;
+  }
+}
+
+/**
+ * A variable defined on top of a context.
+ *
+ * Applying a definition via `VariableContext#set` usually copies the
+ * whole context. We defer that until the full context is needed,
+ * cf. `Definition#materialize`, and look up variables in pending
+ * definitions first.
+ *
+ * Lookups assume that setting a key on a context does not change the
+ * values of other keys.
+ */
+class Definition {
+
+  /**
+   * @param { LazyContext } parent context to apply the definition to
+   * @param { string } name
+   * @param { any } value
+   */
+  constructor(parent, name, value) {
+
+    /**
+     * @type { LazyContext }
+     */
+    this.parent = parent;
+
+    /**
+     * @type { string }
+     */
+    this.name = name;
+
+    this.value = value;
+
+    /**
+     * The context with this definition applied, once needed.
+     *
+     * @type { VariableContext | undefined }
+     */
+    this.context = undefined;
+
+    /**
+     * @type { ContextCache | undefined }
+     */
+    this.cache = undefined;
+  }
+
+  /**
+   * @param { string } name
+   * @param { any } value
+   *
+   * @return { Definition } context with the given variable defined
+   */
+  define(name, value) {
+    return new Definition(this, name, value);
   }
 
   /**
@@ -828,7 +918,12 @@ class LazyContext {
    */
   get(key) {
 
-    for (let state = /** @type { LazyContext } */ (this);; state = /** @type { LazyContext } */ (state.parent)) {
+    /**
+     * @type { LazyContext }
+     */
+    let state = this;
+
+    while (state instanceof Definition) {
 
       if (state.context) {
         return state.context.get(key);
@@ -837,7 +932,11 @@ class LazyContext {
       if (state.name === key) {
         return state.materialize().get(key);
       }
+
+      state = state.parent;
     }
+
+    return state.get(key);
   }
 
   /**
@@ -853,18 +952,22 @@ class LazyContext {
 
     const pending = [];
 
-    let state = /** @type { LazyContext } */ (this);
+    /**
+     * @type { LazyContext }
+     */
+    let state = this;
 
-    for (; !state.context; state = /** @type { LazyContext } */ (state.parent)) {
+    while (state instanceof Definition && !state.context) {
       pending.push(state);
+      state = state.parent;
     }
 
-    let context = state.context;
+    let context = state.materialize();
 
     for (let i = pending.length - 1; i >= 0; i--) {
-      const { name, value } = pending[i];
+      const definition = pending[i];
 
-      context = pending[i].context = context.set(/** @type { string } */ (name), value);
+      context = definition.context = context.set(definition.name, definition.value);
     }
 
     return context;
@@ -885,30 +988,25 @@ class LazyContext {
 
     const pending = [];
 
-    let state = /** @type { LazyContext } */ (this);
+    /**
+     * @type { LazyContext }
+     */
+    let state = this;
 
-    for (; !state.cache && state.parent; state = state.parent) {
+    while (state instanceof Definition && !state.cache) {
       pending.push(state);
+      state = state.parent;
     }
 
-    let cache = state.cache || (
-      state.cache = ContextCache.of(/** @type { VariableContext } */ (state.context))
-    );
+    let cache = state.getCache();
 
     for (let i = pending.length - 1; i >= 0; i--) {
-      cache = pending[i].cache = cache.add(/** @type { string } */ (pending[i].name));
+      const definition = pending[i];
+
+      cache = definition.cache = cache.add(definition.name);
     }
 
     return cache;
-  }
-
-  /**
-   * @param { VariableContext } context
-   *
-   * @return { LazyContext }
-   */
-  static of(context) {
-    return new LazyContext({ context });
   }
 }
 
@@ -1121,10 +1219,16 @@ class Variables {
     this.children = children;
     this.parent = parent;
 
+    const state = context ? new ContextState(context) : __state;
+
+    if (!state) {
+      throw new Error('must provide <context>');
+    }
+
     /**
      * @type { LazyContext }
      */
-    this.__state = context ? LazyContext.of(context) : /** @type { LazyContext } */ (__state);
+    this.__state = state;
 
     this.value = value;
     this.raw = raw;
@@ -1140,7 +1244,7 @@ class Variables {
   }
 
   set context(context) {
-    this.__state = LazyContext.of(context);
+    this.__state = new ContextState(context);
   }
 
   /**
@@ -1404,10 +1508,6 @@ class Variables {
       raw,
       __state
     } = options;
-
-    if (!context && !__state) {
-      throw new Error('must provide <context>');
-    }
 
     // <tokens> and <children> are never modified in place,
     // so we share them instead of copying them
