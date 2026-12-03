@@ -661,6 +661,79 @@ describe('custom context', function() {
     });
 
 
+    it('context (entries referencing previous entries)', function() {
+
+      // given
+      const entries = [ 'entry 0: { value: 5 }' ];
+
+      for (let i = 1; i < 50; i++) {
+        entries.push(`entry ${ i }: entry ${ i - 1 }`);
+      }
+
+      // when
+      const shape = computedValue(`
+        { ${ entries.join(', ') } }.entry 49.value
+      `);
+
+      // then
+      expect(shape).to.eql({
+        value: {
+          atomicValue: 5,
+          entries: {}
+        }
+      });
+    });
+
+
+    it('context (redefined entry)', function() {
+
+      // when
+      const shape = computedValue(`
+        {
+          a: 1,
+          b: a,
+          a: "A",
+          c: a,
+          d: outer
+        }
+      `, {
+        outer: 10
+      });
+
+      // then
+      expect(shape).to.eql({
+        value: {
+          atomicValue: undefined,
+          entries: {
+            a: { value: { atomicValue: 'A', entries: {} } },
+            b: { value: { atomicValue: 1, entries: {} } },
+            c: { value: { atomicValue: 'A', entries: {} } },
+            d: { value: { atomicValue: 10, entries: {} } }
+          }
+        }
+      });
+    });
+
+
+    it('for expression (iteration variable)', function() {
+
+      // when
+      const shape = computedValue(`
+        { result: for item in items return item.a }.result
+      `, {
+        items: { a: 1 }
+      });
+
+      // then
+      expect(shape).to.eql({
+        value: {
+          atomicValue: 1,
+          entries: {}
+        }
+      });
+    });
+
+
     it('function invocation (single argument)', function() {
 
       // when

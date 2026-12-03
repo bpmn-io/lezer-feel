@@ -8,14 +8,12 @@ import {
   expect
 } from 'chai';
 
+import { ContextTracker } from '@lezer/lr';
+
 import {
   EntriesContext,
   toEntriesContextValue
 } from './custom-context.js';
-
-/**
- * @typedef { import('@lezer/lr').ContextTracker } ContextTracker
- */
 
 
 describe('@bpmn-io/lezer-feel', function() {
@@ -105,6 +103,49 @@ describe('@bpmn-io/lezer-feel', function() {
 
     // parse nested context access
     configuredParser.parse('c.d+ 1.e**');
+  });
+
+
+  it('should expose context of tracked variables', function() {
+
+    // given
+    const tracker = trackVariables({
+      outer: 1
+    });
+
+    /**
+     * @type { any[] }
+     */
+    const trackedVariables = [];
+
+    const configuredParser = parser.configure({
+      contextTracker: new ContextTracker({
+
+        // @ts-ignore
+        start: tracker.start,
+        reduce(...args) {
+
+          // @ts-ignore
+          const variables = tracker.reduce(...args);
+
+          trackedVariables.push(variables);
+
+          return variables;
+        }
+      })
+    });
+
+    // when
+    configuredParser.parse('{ a: outer, b: a }');
+
+    // then
+    const context = trackedVariables
+      .map(variables => variables.context)
+      .find(context => context.getKeys().includes('b'));
+
+    expect(context.getKeys()).to.eql([ 'outer', 'a', 'b' ]);
+    expect(context.get('a')).to.eql(1);
+    expect(context.get('b')).to.eql(1);
   });
 
 
@@ -426,6 +467,10 @@ describe('@bpmn-io/lezer-feel', function() {
       expect(normalizeContextKey('a**\'s')).to.eql('a ** \' s');
 
       expect(normalizeContextKey('a***')).to.eql('a ** *');
+
+      expect(normalizeContextKey('a_b1')).to.eql('a_b1');
+
+      expect(normalizeContextKey('  a  b ')).to.eql('a b');
 
     });
 
