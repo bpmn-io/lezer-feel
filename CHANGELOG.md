@@ -8,6 +8,8 @@ All notable changes to [@bpmn-io/lezer-feel](https://github.com/bpmn-io/lezer-fe
 
 ___Note:__ Yet to be released changes appear here._
 
+## 3.1.0
+
 _Tracking upstream `lezer-feel@3.1.0`._
 
 * `FEAT`: improve merge speed with shared nested contexts ([#106](https://github.com/nikku/lezer-feel/pull/106))

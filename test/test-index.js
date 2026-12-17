@@ -1,14 +1,9 @@
 import {
   parser,
   trackVariables,
-<<<<<<< refs/remotes/origin/main
-  normalizeContextKey
-} from '@bpmn-io/lezer-feel';
-=======
   normalizeContextKey,
   VariableContext
-} from 'lezer-feel';
->>>>>>> 2ac66465802ec76d0dfc65f77ace415fd036b847
+} from '@bpmn-io/lezer-feel';
 
 import {
   expect
