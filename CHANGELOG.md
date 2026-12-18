@@ -8,6 +8,16 @@ All notable changes to [@bpmn-io/lezer-feel](https://github.com/bpmn-io/lezer-fe
 
 ___Note:__ Yet to be released changes appear here._
 
+## 3.1.0
+
+_Tracking upstream `lezer-feel@3.1.0`._
+
+* `FEAT`: improve merge speed with shared nested contexts ([#106](https://github.com/nikku/lezer-feel/pull/106))
+* `FIX`: prevent stack overflow when merging cyclic contexts ([#106](https://github.com/nikku/lezer-feel/pull/106))
+* `DEPS`: update to `@lezer/highlight@1.2.5`
+* `DEPS`: update to `@lezer/lr@1.4.13`
+* `DEPS`: update to `min-dash@5.1.0`
+
 ## 3.0.1
 
 * `FIX`: highlight `.` and `..` characters
