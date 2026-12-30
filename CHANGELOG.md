@@ -8,6 +8,14 @@ All notable changes to [@bpmn-io/lezer-feel](https://github.com/bpmn-io/lezer-fe
 
 ___Note:__ Yet to be released changes appear here._
 
+_Tracking upstream `lezer-feel@3.2.0`._
+
+* `FEAT`: improve parsing speed with long names in context ([#110](https://github.com/nikku/lezer-feel/pull/110))
+* `FEAT`: improve parsing speed with large contexts ([#110](https://github.com/nikku/lezer-feel/pull/110))
+* `FEAT`: improve parsing speed of context literals ([#110](https://github.com/nikku/lezer-feel/pull/110))
+* `FEAT`: improve parsing speed with many local names ([#110](https://github.com/nikku/lezer-feel/pull/110))
+* `DEPS`: update to `@lezer/lr@1.4.14`
+
 ## 3.1.0
 
 _Tracking upstream `lezer-feel@3.1.0`._

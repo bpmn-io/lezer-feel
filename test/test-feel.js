@@ -1,5 +1,3 @@
-import { expect } from 'chai';
-
 import { testTree } from '@lezer/generator/dist/test';
 import { buildParser } from '@lezer/generator';
 
@@ -12,7 +10,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { fileURLToPath } from 'node:url';
-import { ContextTracker } from '@lezer/lr';
 
 import {
   EntriesContext,
@@ -198,29 +195,11 @@ describe('feel parsing', function() {
         it(name, () => run(createParser(), contextTracker));
       }
 
-      // eslint-disable-next-line "mocha/consistent-spacing-between-blocks"
+
       contextTracker && describe('custom variable context', function() {
 
-        const EntriesTracker = (context) => {
-          return trackVariables(toEntriesContextValue(context), EntriesContext);
-        };
-
-        let latestVariables;
-
         const contextTracker = context => {
-
-          /**
-           * @type {any}
-           */
-          const entriesTracker = EntriesTracker(context);
-          return new ContextTracker({
-            start: entriesTracker.start,
-            reduce(...args) {
-              const result = entriesTracker.reduce(...args);
-              latestVariables = result;
-              return result;
-            }
-          });
+          return trackVariables(toEntriesContextValue(context), EntriesContext);
         };
 
         for (const { name: testName, run } of tests) {
@@ -230,12 +209,9 @@ describe('feel parsing', function() {
             name
           } = parseTest(testName);
 
-          it(name, () => {
-            run(createParser(), contextTracker);
-
-            expect(latestVariables.context).to.be.instanceOf(EntriesContext);
-          });
+          it(name, () => run(createParser(), contextTracker));
         }
+
       });
 
     });

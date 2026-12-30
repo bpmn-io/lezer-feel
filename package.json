@@ -15,22 +15,22 @@
   "sideEffects": false,
   "devDependencies": {
     "@lezer/generator": "^1.8.1",
-    "@rollup/plugin-node-resolve": "^16.0.3",
+    "@rollup/plugin-node-resolve": "^16.1.0",
     "@types/mocha": "^10.0.10",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "chai": "^6.3.0",
     "chokidar-cli": "^3.0.0",
     "eslint": "^9.39.5",
-    "eslint-plugin-bpmn-io": "^2.4.0",
+    "eslint-plugin-bpmn-io": "^2.5.0",
     "mocha": "^12.0.3",
-    "npm-run-all2": "^9.0.4",
-    "rollup": "^4.70.0",
+    "npm-run-all2": "^9.1.0",
+    "rollup": "^4.71.1",
     "source-map-support": "^0.5.21",
     "typescript": "^5.9.3"
   },
   "dependencies": {
     "@lezer/highlight": "^1.2.5",
-    "@lezer/lr": "^1.4.13",
+    "@lezer/lr": "^1.4.14",
     "min-dash": "^5.1.0"
   },
   "engines": {
